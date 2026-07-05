@@ -169,6 +169,42 @@
     line-height:1.55;
   }
 
+  /* ---------- EXAM PICKER ---------- */
+  .exam-option{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:14px;
+    border:1px solid var(--line);
+    border-radius:3px;
+    padding:16px 18px;
+    margin-bottom:12px;
+    background:#fffef9;
+    transition:border-color .12s ease, box-shadow .12s ease;
+  }
+  .exam-option:hover{ border-color:var(--navy); box-shadow:0 2px 10px rgba(28,61,90,0.08); }
+  .exam-option .exam-info h3{
+    margin:0 0 4px;
+    font-family:"Georgia","Times New Roman",serif;
+    font-size:1.1rem;
+    color:var(--navy-deep);
+  }
+  .exam-option .exam-info p{
+    margin:0;
+    font-size:.8rem;
+    color:#5a5040;
+  }
+  .exam-option.done{
+    opacity:.75;
+  }
+  .exam-option .badge-done{
+    font-size:.72rem;
+    color:var(--green);
+    font-weight:700;
+    display:block;
+    margin-top:4px;
+  }
+
   /* ---------- EXAM SCREEN ---------- */
   .exam-bar{
     position:sticky;
@@ -316,7 +352,7 @@
 <header class="masthead">
   <div class="eyebrow">Hệ thống ôn tập trực tuyến</div>
   <h1>Thủ tục hành chính &amp; Nghị định 63/2010/NĐ-CP</h1>
-  <div class="sub">112 câu hỏi trắc nghiệm · 120 phút làm bài</div>
+  <div class="sub">112 câu hỏi trắc nghiệm · chia thành 3 đề, mỗi đề 50 phút</div>
 </header>
 
 <div class="container">
@@ -326,9 +362,9 @@
     <div class="card">
       <div class="stamp">Phòng<br>Khảo thí</div>
       <div class="rules">
-        <b>Trước khi bắt đầu:</b> Bài thi gồm 112 câu hỏi trắc nghiệm, thời gian làm bài <b>120 phút</b>.
+        <b>Trước khi bắt đầu:</b> Ngân hàng câu hỏi được chia thành 3 đề (40, 40 và 32 câu), mỗi đề làm trong <b>50 phút</b>.
         Sau khi chọn đáp án cho mỗi câu, hệ thống sẽ hiển thị ngay đáp án đúng bên dưới.
-        Hết thời gian, bài thi sẽ tự động kết thúc và chấm điểm.
+        Hết thời gian, đề đang làm sẽ tự động kết thúc và chấm điểm.
       </div>
       <form id="login-form" class="utility">
         <div class="field">
@@ -349,6 +385,17 @@
     </div>
   </div>
 
+  <!-- EXAM PICKER SCREEN -->
+  <div id="screen-picker" class="hidden">
+    <div class="card">
+      <div class="stamp">Phòng<br>Khảo thí</div>
+      <div class="rules">
+        Xin chào <b id="picker-name"></b>. Vui lòng chọn đề thi muốn làm. Mỗi đề có thời gian riêng <b>50 phút</b> và chỉ tính điểm cho đề đang làm.
+      </div>
+      <div id="exam-list" class="utility"></div>
+    </div>
+  </div>
+
   <!-- EXAM SCREEN -->
   <div id="screen-exam" class="hidden">
     <div id="questions-mount"></div>
@@ -365,27 +412,32 @@
       <div class="result-score" id="result-score">0/112</div>
       <div class="result-sub" id="result-name"></div>
       <div class="result-sub" id="result-time" style="margin-top:6px;"></div>
-      <div style="margin-top:24px;">
+      <div style="margin-top:24px; display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
         <button class="btn secondary" id="review-btn">Xem lại bài làm</button>
+        <button class="btn" id="back-to-picker-btn">Chọn đề khác</button>
       </div>
     </div>
   </div>
 
 </div>
 
-<script src="questions.js"></script>
+<script src="exams.js"></script>
 <script>
 (function(){
   const EXAM_PASSWORD = "19052005";
-  const DURATION_SECONDS = 120 * 60;
+  const DURATION_SECONDS = 50 * 60; // 50 phút mỗi đề
 
   let student = { name:"", id:"" };
+  let QUESTIONS = [];
+  let currentExamId = null;
   let answers = {}; // qid -> chosen letter
   let timeLeft = DURATION_SECONDS;
   let timerInterval = null;
   let submitted = false;
+  const completedExams = {}; // examId -> score
 
   const screenLogin = document.getElementById('screen-login');
+  const screenPicker = document.getElementById('screen-picker');
   const screenExam = document.getElementById('screen-exam');
   const screenResult = document.getElementById('screen-result');
   const loginForm = document.getElementById('login-form');
@@ -393,6 +445,7 @@
   const questionsMount = document.getElementById('questions-mount');
   const submitBtn = document.getElementById('submit-btn');
   const reviewBtn = document.getElementById('review-btn');
+  const examListEl = document.getElementById('exam-list');
 
   loginForm.addEventListener('submit', function(e){
     e.preventDefault();
@@ -411,25 +464,73 @@
     loginError.textContent = "";
     student.name = name;
     student.id = id;
-    startExam();
+    showPicker();
   });
 
-  function startExam(){
+  function showPicker(){
     screenLogin.classList.add('hidden');
+    screenResult.classList.add('hidden');
+    screenExam.classList.add('hidden');
+    screenPicker.classList.remove('hidden');
+    document.getElementById('picker-name').textContent = student.name;
+    renderExamList();
+    window.scrollTo(0,0);
+  }
+
+  function renderExamList(){
+    examListEl.innerHTML = '';
+    EXAMS.forEach(function(exam){
+      const row = document.createElement('div');
+      row.className = 'exam-option' + (completedExams[exam.id] !== undefined ? ' done' : '');
+      const doneScore = completedExams[exam.id];
+      row.innerHTML = `
+        <div class="exam-info">
+          <h3>${exam.title}</h3>
+          <p>${exam.count} câu · 50 phút</p>
+          ${doneScore !== undefined ? '<span class="badge-done">Đã làm — Điểm: ' + doneScore + '/' + exam.count + '</span>' : ''}
+        </div>
+        <button class="btn" data-exam-id="${exam.id}">${doneScore !== undefined ? 'Làm lại' : 'Vào thi'}</button>
+      `;
+      row.querySelector('button').addEventListener('click', function(){
+        loadExam(exam.id);
+      });
+      examListEl.appendChild(row);
+    });
+  }
+
+  function loadExam(examId){
+    const exam = EXAMS.find(function(e){ return e.id === examId; });
+    if(!exam) return;
+    currentExamId = examId;
+    QUESTIONS = exam.questions;
+    answers = {};
+    timeLeft = DURATION_SECONDS;
+    submitted = false;
+    startExam(exam.title);
+  }
+
+  function startExam(title){
+    screenPicker.classList.add('hidden');
     screenExam.classList.remove('hidden');
-    renderExamBar();
+    submitBtn.style.display = '';
+    renderExamBar(title);
     renderQuestions();
     startTimer();
     window.scrollTo(0,0);
   }
 
-  function renderExamBar(){
+  function renderExamBar(title){
+    const old = document.getElementById('exam-bar');
+    if(old) old.remove();
+    const oldProg = document.querySelector('.progress-wrap');
+    if(oldProg) oldProg.remove();
+
     const bar = document.createElement('div');
     bar.className = 'exam-bar';
     bar.id = 'exam-bar';
     bar.innerHTML = `
-      <div class="who">Thí sinh: <b id="bar-name"></b> &nbsp;·&nbsp; MSV: <b id="bar-id"></b></div>
-      <div class="timer" id="timer-display">120:00</div>
+      <div class="who">${title} · Thí sinh: <b id="bar-name"></b> &nbsp;·&nbsp; MSV: <b id="bar-id"></b></div>
+      <div class="timer" id="timer-display">50:00</div>
     `;
     screenExam.insertBefore(bar, screenExam.firstChild);
     document.getElementById('bar-name').textContent = student.name;
@@ -580,11 +681,13 @@
     QUESTIONS.forEach(function(q){
       if(answers[q.id] === q.correct) score++;
     });
+    completedExams[currentExamId] = score;
 
     screenExam.classList.add('hidden');
     screenResult.classList.remove('hidden');
+    const examTitle = EXAMS.find(function(e){ return e.id === currentExamId; }).title;
     document.getElementById('result-score').textContent = score + ' / ' + QUESTIONS.length;
-    document.getElementById('result-name').textContent = student.name + ' — MSV: ' + student.id;
+    document.getElementById('result-name').textContent = examTitle + ' — ' + student.name + ' — MSV: ' + student.id;
     const usedSeconds = DURATION_SECONDS - Math.max(timeLeft,0);
     const um = Math.floor(usedSeconds/60), us = usedSeconds%60;
     document.getElementById('result-time').textContent = 'Thời gian làm bài: ' + um + ' phút ' + us + ' giây';
@@ -600,6 +703,10 @@
     if(prog) prog.remove();
     submitBtn.style.display = 'none';
     window.scrollTo(0,0);
+  });
+
+  document.getElementById('back-to-picker-btn').addEventListener('click', function(){
+    showPicker();
   });
 
 })();
